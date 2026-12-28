@@ -18,4 +18,4 @@ Browser-based tools for analyzing and patching MQB door control module datasets 
 - Fully offline operation – all files are processed locally
 - Original files remain unchanged
 
-# NOTE: There are some very stupid idiots who just copy everything and change the intervention for making money! Do not support such sloppy and dangerous manipulations! Fuck all this copy/paste moneymakers who stole the work and don't pay for it! 🖕
+NOTE: There are some very stupid idiots who just copy everything and change the intervention for making money! Do not support such sloppy and dangerous manipulations! Fuck all this copy/paste moneymakers who stole the work and don't pay for it! 🖕
