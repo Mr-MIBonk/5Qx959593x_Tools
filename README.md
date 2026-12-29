@@ -3,7 +3,7 @@ Here you can find some Tools for VAG 5Qx959593x Side mirrors 😎
 
 Browser-based tools for analyzing and patching MQB door control module datasets (STG 42 / STG 52) to modify the automatic exterior mirror folding behavior, including ignition-dependent unfolding.
 
-![TSG_42_7200](https://github.com/Mr-MIBonk/5Qx959593x_Tools/blob/main/5Qx959593x_Tool.jpg)
+![Screenshot](https://github.com/Mr-MIBonk/5Qx959593x_Tools/blob/main/5Qx959593x_Tool.jpg)
 
 ### Features
 
