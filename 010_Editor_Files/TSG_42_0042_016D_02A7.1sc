@@ -1,0 +1,268 @@
+//------------------------------------------------
+// 010 Editor v16.0
+// Datei: TSG_42_0042_016D_02A7.1sc
+// Author: Mr.MIBonk
+// Revision: 5Q0 959 593 E | SW 0042 | STG 42
+// Version: 1.0
+//
+// Extrahierte BIN einschliesslich aller gespeicherten CRC-Bytes:
+//   Golf  016D  1066 Bytes   02A9 +013C   CRC16 +0140   CRC32 +0426
+//   Audi  02A7    72 Bytes   02A9 +0002   CRC16 +0006   CRC32 +0044
+//   Golf  1126 Bytes = 016D + 059B + FFFE in dieser Reihenfolge.
+//   Einzelne 059B (40) und FFFE (20) nur zur Analyse.
+// Die BIN selbst enthaelt keine Startadresse. Herkunft vorab pruefen.
+// Aenderungen bleiben im Editor. Als Kopie speichern.
+//------------------------------------------------
+
+local int alleFelder = 0; // 1 = alle CRC16 anzeigen
+local uchar ds[1126];
+local int anzahl = 0, fehlerzahl = 0, innenOK = 0;
+local int n, modus, basisB = -1, basisF = -1;
+local int blockStart = -1, blockLaenge = 0, spiegelPos = -1;
+local int nurCRC = 0, minInnen = 32;
+local string dialogTitel = "TSG 42 | SW 0042";
+local int i, diff = 0, vorher;
+
+void Fehler(string grund)
+{
+    Printf("\nTSG 0042 | FEHLER | %s\n", grund);
+    Exit(2);
+}
+
+// CRC16 ohne Zusatz. CRC32 mit virtuellem Suffix 1D AA (42)
+// bzw. 1D A5 nur zur Erkennung von Beifahrerdaten (52).
+uint CRCIntern(int pos, int count, int breite, uint zusatz)
+{
+    local uint c = 1, poly = 0xA001;
+    local int j, k;
+    if (breite == 32) poly = 0xEDB88320;
+    for (j = 0; j < count + (breite == 32 ? 2 : 0); j++)
+    {
+        if (j < count) c ^= (uint)ds[pos+j];
+        else if (j == count) c ^= 0x1D;
+        else c ^= zusatz;
+        for (k = 0; k < 8; k++)
+        {
+            if (c & 1) c = (c >> 1) ^ poly;
+            else c >>= 1;
+        }
+    }
+    return c;
+}
+
+uint TsgCRC(int pos, int count, int breite)
+{
+    return CRCIntern(pos,count,breite,0xAA);
+}
+
+uint WertLE(int pos, int bytes)
+{
+    local int j;
+    local uint wert = 0;
+    for (j = 0; j < bytes; j++)
+        wert |= ((uint)ds[pos+j]) << (8*j);
+    return wert;
+}
+
+void TuerPruefen(int pos, int laenge)
+{
+    if (WertLE(pos+laenge-4,4) == CRCIntern(pos,laenge-4,32,0xA5))
+        Fehler("CRC32 gehoert zur Beifahrertuer (52). Keine Aenderung.");
+}
+
+void Ausgabe(string text, uint wert, int bytes)
+{
+    local int j;
+    if (bytes == 2) Printf("  %-16s 0x%04X        Bytes",text,wert);
+    else Printf("  %-16s 0x%08X    Bytes",text,wert);
+    for (j = 0; j < bytes; j++) Printf(" %02X",(wert >> (8*j)) & 255);
+    Printf("\n");
+}
+
+// Durchlauf 0 = Original pruefen, 1 = lokale Kopie korrigieren,
+// 2 = Ergebnis pruefen. Laenge einschliesslich gespeicherter CRC.
+void Feld(int adresse, int pos, int laenge, int breite, int lauf)
+{
+    local int bytes = breite / 8;
+    local int ende = pos + laenge - bytes;
+    local int j;
+    if (pos < 0 || ende + bytes > n || ende <= pos) Fehler("Feldgrenze.");
+    local uint ist = WertLE(ende,bytes);
+    local uint soll = TsgCRC(pos,laenge-bytes,breite);
+    anzahl++;
+    if (ist != soll) fehlerzahl++;
+    else if (breite == 16) innenOK++;
+    if (lauf != 2 && (ist != soll || (lauf == 0 && (alleFelder || breite == 32 || adresse == 0x02A7))))
+    {
+        Printf("\nCRC%d | %04X | Offset 0x%04X | ",breite,adresse,ende);
+        if (lauf == 1) Printf("AKTUALISIERT\n");
+        else if (ist == soll) Printf("OK\n");
+        else Printf("ABWEICHUNG\n");
+        Ausgabe("Gespeichert",ist,bytes);
+        Ausgabe("Berechnet",soll,bytes);
+    }
+    if (lauf == 1 && ist != soll)
+        for (j = 0; j < bytes; j++) ds[ende+j] = (soll >> (8*j)) & 255;
+}
+
+void Pruefen(int lauf)
+{
+    anzahl = 0;
+    fehlerzahl = 0;
+    innenOK = 0;
+    if (blockStart == 0x016D)
+    {
+        Feld(0x016D,0x0000,14,16,lauf);
+        Feld(0x017B,0x000E,4,16,lauf);
+        Feld(0x017F,0x0012,16,16,lauf);
+        Feld(0x018F,0x0022,8,16,lauf);
+        Feld(0x0197,0x002A,8,16,lauf);
+        Feld(0x019F,0x0032,6,16,lauf);
+        Feld(0x01A5,0x0038,46,16,lauf);
+        Feld(0x01D3,0x0066,20,16,lauf);
+        Feld(0x01E7,0x007A,8,16,lauf);
+        Feld(0x01EF,0x0082,82,16,lauf);
+        Feld(0x0241,0x00D4,28,16,lauf);
+        Feld(0x025D,0x00F0,20,16,lauf);
+        Feld(0x0291,0x0124,22,16,lauf);
+    }
+    // Beide Layouts enthalten diese zwei direkt aufeinanderfolgenden Felder.
+    if (blockStart >= 0)
+    {
+        Feld(0x02A7,0x02A7-blockStart,8,16,lauf);
+        Feld(0x02AF,0x02AF-blockStart,60,16,lauf);
+    }
+    if (blockStart == 0x016D)
+    {
+        Feld(0x02EB,0x017E,8,16,lauf);
+        Feld(0x02F3,0x0186,12,16,lauf);
+        Feld(0x02FF,0x0192,34,16,lauf);
+        Feld(0x0321,0x01B4,8,16,lauf);
+        Feld(0x0329,0x01BC,26,16,lauf);
+        Feld(0x0343,0x01D6,26,16,lauf);
+        Feld(0x035D,0x01F0,26,16,lauf);
+        Feld(0x0377,0x020A,10,16,lauf);
+        Feld(0x0381,0x0214,10,16,lauf);
+        Feld(0x038B,0x021E,10,16,lauf);
+        Feld(0x0395,0x0228,128,16,lauf);
+        Feld(0x0415,0x02A8,128,16,lauf);
+        Feld(0x0495,0x0328,128,16,lauf);
+        Feld(0x0515,0x03A8,28,16,lauf);
+        Feld(0x0531,0x03C4,26,16,lauf);
+        Feld(0x054B,0x03DE,26,16,lauf);
+        Feld(0x0565,0x03F8,26,16,lauf);
+        Feld(0x057F,0x0412,20,16,lauf);
+    }
+    // Die Block-CRC32 schliesst die aktualisierten CRC16 mit ein.
+    if (blockStart >= 0) Feld(blockStart,0,blockLaenge,32,lauf);
+    if (basisB >= 0)
+    {
+        Feld(0x059B,basisB+0x00,8,16,lauf);
+        Feld(0x05A4,basisB+0x09,7,16,lauf);
+        Feld(0x05AB,basisB+0x10,10,16,lauf);
+        Feld(0x059B,basisB,40,32,lauf);
+    }
+    if (basisF >= 0) Feld(0xFFFE,basisF,20,32,lauf);
+}
+
+// Nur Binaerdaten. Kein XML, kein ODX und kein Auffuellen fehlender Felder.
+if (FileSize() == 18)
+    Fehler("18 Bytes enthalten nicht das Spiegelfeld. Den Block 02A7 mit 72 Bytes oeffnen.");
+if (FileSize() == 480)
+    Fehler("Bitte nur den einzelnen Block 02A7 mit 72 Bytes oeffnen.");
+if (FileSize()!=1066 && FileSize()!=1126 && FileSize()!=72 && FileSize()!=40 && FileSize()!=20)
+    Fehler("BIN erwartet: 016D (1066), 02A7 (72), gesamt (1126), 059B (40) oder FFFE (20).");
+n = (int)FileSize();
+ReadBytes(ds,0,n);
+if (n == 1066 || n == 1126)
+{
+    blockStart = 0x016D;
+    blockLaenge = 1066;
+    dialogTitel = "TSG 42 | SW 0042 | 016D";
+}
+else if (n == 72)
+{
+    blockStart = 0x02A7;
+    blockLaenge = 72;
+    minInnen = 1; // Mindestens eine der beiden Feld-CRCs muss stimmen.
+    dialogTitel = "TSG 42 | SW 0042 | 02A7";
+}
+if (n == 1126) { basisB = 1066; basisF = 1106; }
+if (n == 40) basisB = 0;
+if (n == 20) basisF = 0;
+if (basisF >= 0)
+    if (ds[basisF] != 0x1D) Fehler("FFFE beginnt nicht mit 1D.");
+
+Printf("\nTSG 0042 | %s | %d Bytes\n",GetFileName(),n);
+if (blockStart >= 0)
+{
+    spiegelPos = 0x02A9 - blockStart;
+    TuerPruefen(0,blockLaenge);
+    Printf("Block %04X | %d Bytes | STG 42\n",blockStart,blockLaenge);
+    if (blockStart == 0x02A7)
+        Printf("Hinweis: Bitbelegung wie bei SW 0042.\n");
+}
+if (basisB >= 0) TuerPruefen(basisB,40);
+if (basisF >= 0) TuerPruefen(basisF,20);
+
+Pruefen(0);
+Printf("\nPruefsummen korrekt: %d/%d\n",anzahl-fehlerzahl,anzahl);
+if (basisB >= 0)
+    if (ds[basisB+1]==0xFF || ds[basisB+3]==0xE9)
+        Printf("Hinweis: 059C = FF oder 059E = E9. Frueherer Patch moeglich.\n");
+if (spiegelPos < 0)
+{
+    Printf("Kein Spiegelfeld 02A7 vorhanden. Nur Analyse.\n");
+    Exit(0);
+}
+vorher = ds[spiegelPos];
+Printf("02A9 | Offset 0x%04X | 0x%02X | Bit 3 ",spiegelPos,vorher);
+if (vorher & 8) Printf("gesetzt | Ausklappen beim Entriegeln\n");
+else Printf("geloescht | Ausklappen bei Zuendung EIN\n");
+
+if (fehlerzahl)
+{
+    if (innenOK < minInnen)
+        Fehler("Zu wenige passende Feld-CRCs. Block und Herkunft pruefen.");
+    if (basisF >= 0)
+        if (WertLE(basisF+16,4) != TsgCRC(basisF,16,32))
+            Fehler("FFFE ungueltig. Keine Aenderung.");
+    modus = InputRadioButtonBox(dialogTitel,"CRC-Abweichung. Nur nach eigener Bearbeitung einer bekannten STG-42-BIN korrigieren.",0,
+        "Nur pruefen","Nur CRC16 und CRC32 neu berechnen");
+    if (modus != 1) Exit(0);
+    nurCRC = 1;
+}
+else
+{
+    modus = InputRadioButtonBox(dialogTitel,"5Q0 959 593 E | 02A9 | Bit 3",0,
+        "Nur pruefen","Ausklappen bei Zuendung EIN","Ausklappen beim Entriegeln");
+    if (modus != 1 && modus != 2) Exit(0);
+    if (modus == 1) ds[spiegelPos] &= 0xF7;
+    else ds[spiegelPos] |= 0x08;
+    if (vorher == ds[spiegelPos]) { Printf("Bereits eingestellt.\n"); Exit(0); }
+    Printf("02A9 | 0x%02X -> 0x%02X\n",vorher,ds[spiegelPos]);
+}
+
+Pruefen(1);
+Pruefen(2);
+if (fehlerzahl) Fehler("Nachpruefung fehlgeschlagen.");
+if (FileSize() != n) Fehler("Dateilaenge hat sich geaendert.");
+if (nurCRC && vorher != ds[spiegelPos]) Fehler("Spiegelbyte unerwartet geaendert.");
+if (!nurCRC && (vorher ^ ds[spiegelPos]) != 0x08) Fehler("Ungueltige Bitaenderung.");
+for (i = 0; i < n; i++)
+{
+    if (ReadUByte(i) != ds[i])
+    {
+        // Beim Moduswechsel nur 02A9, die zwei Bytes ab 02AD
+        // und die vier CRC-Bytes am Ende des Hauptblocks zulassen.
+        if (!nurCRC && i != spiegelPos && i != spiegelPos+4 && i != spiegelPos+5
+            && (i < blockLaenge-4 || i >= blockLaenge))
+            Fehler("Unerwartete Aenderung ausserhalb des Spiegelfelds und seiner CRCs.");
+        diff++;
+    }
+}
+if (diff == 0) Exit(0);
+WriteBytes(ds,0,n);
+for (i = 0; i < n; i++)
+    if (ReadUByte(i) != ds[i]) Fehler("Schreibpruefung fehlgeschlagen. Nicht speichern.");
+Printf("\n%d Bytes geaendert | %d/%d CRC korrekt. Als Kopie speichern.\n",diff,anzahl,anzahl);

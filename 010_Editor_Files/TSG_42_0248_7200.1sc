@@ -1,0 +1,276 @@
+//------------------------------------------------
+// 010 Editor v16.0
+// Datei: TSG_42_0248_7200.1sc
+// Author: Mr.MIBonk
+// Revision: 5Q4 959 593 F / 592 F | SW 0248 | Block 7200
+// Version: 1.1
+//
+// Komplette 7200-BIN ohne XML. STG 52 nur pruefen.
+// STG 42: 2C2F Bit 0 loeschen = Zuendung, setzen = Entriegeln.
+// Bei CRC-Abweichung nur ausdrueckliche Reparatur anbieten.
+// Aenderungen bleiben im Editor. Als Kopie speichern.
+//------------------------------------------------
+
+local int alleFelder = 0; // 1 = CRC jedes einzelnen Wertefeldes ausgeben
+
+void Fehler(string grund)
+{
+    Printf("\nTSG 0248 | FEHLER | %s\n", grund);
+    Exit(2);
+}
+
+if (FileSize() < 27 || FileSize() > 0x10000)
+    Fehler("Bitte eine vollstaendige TSG-0248-BIN oeffnen.");
+
+local int n = (int)FileSize();
+local uchar ds[n];
+ReadBytes(ds, 0, n);
+
+// MSB zuerst, Init 0, Polynom 0x10211021, kein Reflect.
+// Jeden einzelnen Aufruf rechts mit Nullbytes auf 4 Byte auffuellen.
+uint TsgCRC(int startPos, int count)
+{
+    local uint crc = 0;
+    local int i, k;
+    local int padded = (count + 3) & ~3;
+    for (i = 0; i < padded; i++)
+    {
+        if (i < count)
+            crc ^= ((uint)ds[startPos + i]) << 24;
+        for (k = 0; k < 8; k++)
+        {
+            if ((crc & 0x80000000) != 0)
+                crc = (crc << 1) ^ 0x10211021;
+            else
+                crc <<= 1;
+        }
+    }
+    return crc;
+}
+
+// Speicherreihenfolge ist Little Endian, unabhaengig vom Editor.
+uint WertLE(int pos)
+{
+    return (uint)ds[pos] | ((uint)ds[pos+1] << 8) |
+           ((uint)ds[pos+2] << 16) | ((uint)ds[pos+3] << 24);
+}
+
+// Nur die Arbeitskopie aendern, auch fuer die Vorschau.
+void SetzeLE(int pos, uint wert)
+{
+    local int j;
+    for (j = 0; j < 4; j++)
+        ds[pos+j] = (wert >> (8*j)) & 255;
+}
+
+void Ausgabe(string text, uint wert)
+{
+    Printf("  %-23s 0x%08X    Bytes  %02X %02X %02X %02X\n",
+           text, wert, wert & 255, (wert >> 8) & 255,
+           (wert >> 16) & 255, (wert >> 24) & 255);
+}
+
+local int posInnen = n - 8;
+local int posEnde  = n - 4;
+local int schluss  = n - 12;
+local int p, id, len, i;
+local int seite = -1;
+local int anzahl = 0;
+local int nibbleOK = 1;
+local int spiegelPos = -1, treffer = 0, ueberlappt = 0;
+local int modus, vorher, nurCRC = 0, diff = 0;
+local string dialogTitel = "TSG 42 | SW 0248 | 7200";
+local string hinweis, aktuell;
+local uint maske, feldCRC;
+local uint istInnen, istEnde, sollInnen = 0, sollEnde, endeKorrigiert;
+
+// Erneuter Durchlauf nach der Strukturpruefung. Der Patch aendert
+// weder Feldkoepfe noch Laengen.
+uint InnenCRC()
+{
+    local int q = 11, laenge;
+    local uint summe = 0;
+    while (q < schluss)
+    {
+        laenge = ds[q+2];
+        summe ^= TsgCRC(q+3, laenge);
+        q += 3 + laenge;
+    }
+    return summe;
+}
+
+for (i = 0; i < 4; i++)
+    if (ds[i] < '0' || ds[i] > '9') Fehler("Versionskennung fehlt.");
+if (ds[4] != 0xFF || ds[5] != 1 || ds[6] != 4)
+    Fehler("Kopf FF 01 04 fehlt. Erwartet werden reine BIN-Daten.");
+if (ds[schluss] != 0xFF || ds[schluss+1] != 0 ||
+    ds[schluss+2] != 5 || ds[schluss+3] != 0)
+    Fehler("Abschluss FF 00 05 00 fehlt oder die BIN ist abgeschnitten.");
+
+Printf("\nTSG 0248 | %s\n", GetFileName());
+Printf("\nVersion %c%c%c%c | %d Bytes\n", ds[0],ds[1],ds[2],ds[3],n);
+
+// FF01 gehoert zum Kopf. Nur die Werte, ohne ID und Laenge,
+// einzeln berechnen und anschliessend per XOR verknuepfen.
+p = 11;
+while (p < schluss)
+{
+    if (p + 3 > schluss) Fehler("Unvollstaendiger Feldkopf.");
+    id = ((int)ds[p] << 8) | ds[p+1];
+    len = ds[p+2];
+    if (len == 0 || p + 3 + len > schluss || ds[p] == 0xFF)
+    {
+        Printf("Offset 0x%04X | ID %04X | Laenge %d\n", p, id, len);
+        Fehler("Ungueltige Feldstruktur.");
+    }
+    p += 3;
+    if (id == 0x1E04)
+    {
+        if (seite >= 0 || len != 1 || ds[p] > 1)
+            Fehler("1E04 muss genau einmal als 00 oder 01 vorkommen.");
+        seite = ds[p];
+    }
+    if (id == 0x2C2F)
+    {
+        treffer++;
+        if (len == 1) spiegelPos = p;
+    }
+    if (id < 0x2C2F && id + len > 0x2C2F) ueberlappt = 1;
+    if (id == 0x3209 && len == 1 && ((ds[p] >> 4) ^ (ds[p] & 15)) != 15)
+        nibbleOK = 0;
+    feldCRC = TsgCRC(p, len);
+    sollInnen ^= feldCRC;
+    if (alleFelder)
+        Printf("0x%04X | ID %04X | %3d Bytes | CRC %08X\n",p,id,len,feldCRC);
+    p += len;
+    anzahl++;
+}
+if (seite < 0) Fehler("1E04 fehlt. Die XOR-Maske ist nicht bestimmbar.");
+
+if (seite == 1)
+{
+    maske = 0xAA;
+    Printf("STG 42 | Fahrertuer | 1E04 = 01 | XOR 0xAA");
+}
+else
+{
+    maske = 0xA5;
+    Printf("STG 52 | Beifahrertuer | 1E04 = 00 | XOR 0xA5");
+}
+Printf(" | %d Felder\n", anzahl);
+
+istInnen = WertLE(posInnen);
+istEnde  = WertLE(posEnde);
+// Zuerst gegen den unveraenderten Dateiinhalt pruefen.
+sollEnde = TsgCRC(0, posEnde) ^ maske;
+endeKorrigiert = sollEnde;
+if (istInnen != sollInnen)
+{
+    SetzeLE(posInnen, sollInnen);
+    endeKorrigiert = TsgCRC(0, posEnde) ^ maske;
+    SetzeLE(posInnen, istInnen);
+}
+
+Printf("\nFF00 | Offset 0x%04X | ", posInnen);
+if (istInnen == sollInnen) Printf("OK\n"); else Printf("ABWEICHUNG\n");
+Ausgabe("Gespeichert", istInnen);
+Ausgabe("Berechnet", sollInnen);
+
+Printf("\nEnd-CRC | Offset 0x%04X | ", posEnde);
+if (istEnde == sollEnde) Printf("OK (Dateiinhalt)\n"); else Printf("ABWEICHUNG\n");
+Ausgabe("Gespeichert", istEnde);
+Ausgabe("Berechnet (Ist-Datei)", sollEnde);
+if (istInnen != sollInnen)
+    Ausgabe("Mit korrektem FF00", endeKorrigiert);
+
+if (istInnen == sollInnen && istEnde == sollEnde)
+    Printf("\nBeide Pruefsummen sind korrekt.\n");
+else
+{
+    Printf("\nSollbytes fuer beide Pruefsummen in Dateireihenfolge\n");
+    Ausgabe("1. FF00", sollInnen);
+    Ausgabe("2. End-CRC", endeKorrigiert);
+}
+
+if (!nibbleOK)
+    Printf("Hinweis: Bei 3209 sind die Halbbytes nicht komplementaer.\n");
+if (treffer == 0)
+    Printf("Feld 2C2F fehlt.\n");
+else if (treffer != 1 || ueberlappt)
+    Printf("2C2F ist mehrfach vorhanden oder ueberlappt ein anderes Feld.\n");
+else if (spiegelPos < 0)
+    Printf("2C2F muss genau ein Byte lang sein.\n");
+else
+{
+    vorher = ds[spiegelPos];
+    Printf("\n2C2F | Offset 0x%04X | 0x%02X\n", spiegelPos, vorher);
+}
+if (seite == 0)
+{
+    Printf("STG 52 | Kein Spiegelpatch notwendig. Daten unveraendert.\n");
+    Exit(0);
+}
+if (!nibbleOK || treffer != 1 || ueberlappt || spiegelPos < 0)
+{
+    Printf("Nur Analyse. Daten unveraendert.\n");
+    Exit(0);
+}
+
+if (vorher & 1) aktuell = "Ausklappen beim Entriegeln";
+else aktuell = "Ausklappen bei Zuendung EIN";
+Printf("Aktuell: %s\n", aktuell);
+if (istInnen != sollInnen || istEnde != sollEnde)
+{
+    modus = InputRadioButtonBox(dialogTitel,
+        "CRC-Abweichung. Nur nach eigener Bearbeitung einer bekannten BIN korrigieren.\nDas Spiegelbyte bleibt unveraendert.", 0,
+        "Nur pruefen", "Nur FF00 und End-CRC neu berechnen");
+    if (modus != 1) { Printf("Daten unveraendert.\n"); Exit(0); }
+    nurCRC = 1;
+}
+else
+{
+    SPrintf(hinweis, "2C2F | Offset 0x%04X | 0x%02X | Bit 0\nAktuell: %s", spiegelPos, vorher, aktuell);
+    modus = InputRadioButtonBox(dialogTitel, hinweis, 0,
+        "Nur pruefen", "Ausklappen bei Zuendung EIN", "Ausklappen beim Entriegeln");
+    if (modus != 1 && modus != 2) { Printf("Daten unveraendert.\n"); Exit(0); }
+    if (modus == 1) ds[spiegelPos] &= 0xFE;
+    else ds[spiegelPos] |= 0x01;
+    if (ds[spiegelPos] == vorher)
+    {
+        Printf("Bereits eingestellt. Daten unveraendert.\n");
+        Exit(0);
+    }
+    Printf("2C2F | 0x%02X -> 0x%02X\n", vorher, ds[spiegelPos]);
+}
+
+// FF00 zuerst eintragen. Die End-CRC schliesst den neuen FF00-Wert ein.
+sollInnen = InnenCRC();
+SetzeLE(posInnen, sollInnen);
+sollEnde = TsgCRC(0, posEnde) ^ maske;
+SetzeLE(posEnde, sollEnde);
+
+if (FileSize() != n) Fehler("Dateilaenge hat sich geaendert.");
+if (WertLE(posInnen) != InnenCRC() || WertLE(posEnde) != (TsgCRC(0, posEnde) ^ maske))
+    Fehler("Nachpruefung der Pruefsummen fehlgeschlagen.");
+if (nurCRC && vorher != ds[spiegelPos]) Fehler("Spiegelbyte unerwartet geaendert.");
+if (!nurCRC && (vorher ^ ds[spiegelPos]) != 1) Fehler("Ungueltige Bitaenderung.");
+for (i = 0; i < n; i++)
+{
+    if (ReadUByte(i) != ds[i])
+    {
+        if (i < posInnen && (nurCRC || i != spiegelPos))
+            Fehler("Unerwartete Aenderung ausserhalb der erlaubten Bytes.");
+        diff++;
+    }
+}
+if (diff == 0) { Printf("Daten unveraendert.\n"); Exit(0); }
+
+// Ein Schreibvorgang in den Editorpuffer. Kein automatisches Speichern.
+WriteBytes(ds, 0, n);
+for (i = 0; i < n; i++)
+    if (ReadUByte(i) != ds[i]) Fehler("Schreibpruefung fehlgeschlagen. Nicht speichern.");
+
+Printf("\nNeue Pruefsummen\n");
+Ausgabe("1. FF00", sollInnen);
+Ausgabe("2. End-CRC", sollEnde);
+Printf("%d Bytes geaendert | Beide Pruefsummen korrekt. Als Kopie speichern.\n", diff);
